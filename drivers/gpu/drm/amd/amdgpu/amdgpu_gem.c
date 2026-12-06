@@ -31,6 +31,7 @@
 #include <linux/pagemap.h>
 #include <linux/pci.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-fence-unwrap.h>
 
 #include <drm/amdgpu_drm.h>
 #include <drm/drm_drv.h>
@@ -770,6 +771,7 @@ amdgpu_gem_va_update_vm(struct amdgpu_device *adev,
 			uint32_t operation)
 {
 	struct dma_fence *fence;
+	struct dma_fence *merged;
 	int r = 0;
 
 	/* Always start from the VM's existing last update fence. */
@@ -841,6 +843,16 @@ amdgpu_gem_va_update_vm(struct amdgpu_device *adev,
 error:
 	if (r && r != -ERESTARTSYS)
 		DRM_ERROR("Couldn't update BO_VA (%d)\n", r);
+
+	merged = dma_fence_unwrap_merge(fence, vm->last_tlb_inv);
+	if (!merged) {
+		/* As fallback in OOM situations */
+		dma_fence_wait(fence, false);
+		dma_fence_wait(vm->last_tlb_inv, false);
+		merged = dma_fence_get_stub();
+	}
+	dma_fence_put(fence);
+	fence = merged;
 
 	return fence;
 }
